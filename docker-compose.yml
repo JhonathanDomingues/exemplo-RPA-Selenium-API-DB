@@ -1,0 +1,105 @@
+name: coletor-rpa
+
+x-rpa-env: &rpa-env
+  API_URL: http://api:8000
+  API_KEY: ${API_KEY:-dev-key}
+  SELENIUM_URL: http://selenium:4444
+  MAX_PAGES: ${MAX_PAGES:-2}
+  BATCH_SIZE: ${BATCH_SIZE:-50}
+  HEADLESS: ${HEADLESS:-true}
+  RPA_RECORD_DIR: ${RPA_RECORD_DIR:-}
+
+x-rpa-depends: &rpa-depends
+  api:
+    condition: service_healthy
+  selenium:
+    condition: service_healthy
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-coletor}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-coletor}
+      POSTGRES_DB: ${POSTGRES_DB:-coletor}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # $$ escapa a interpolação do compose: a variável é expandida dentro do container.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-coletor}:${POSTGRES_PASSWORD:-coletor}@db:5432/${POSTGRES_DB:-coletor}
+      API_KEY: ${API_KEY:-dev-key}
+      CORS_ORIGINS: ${CORS_ORIGINS:-*}
+    # Migrations antes de subir o servidor; `exec` faz o uvicorn ser o PID 1 e receber os sinais.
+    command: ["sh", "-c", "alembic upgrade head && exec uvicorn api.main:app --host 0.0.0.0 --port 8000 --proxy-headers"]
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
+    restart: unless-stopped
+
+  selenium:
+    image: ${SELENIUM_IMAGE:-selenium/standalone-chrome:4.27.0}
+    shm_size: 2gb
+    environment:
+      SE_NODE_MAX_SESSIONS: "1"
+      SE_NODE_SESSION_TIMEOUT: "300"
+      # noVNC sem senha, só para demonstração local (http://localhost:7900).
+      SE_VNC_NO_PASSWORD: "1"
+    ports:
+      - "4444:4444"
+      - "7900:7900"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:4444/status | grep -Eq '\"ready\"[[:space:]]*:[[:space:]]*true'"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  # Executa uma coleta e sai (código 0 = sucesso): docker compose run --rm rpa
+  rpa:
+    build:
+      context: .
+      dockerfile: rpa/Dockerfile
+    environment: *rpa-env
+    depends_on: *rpa-depends
+    restart: "no"
+
+  # Opcional: runner HTTP para disparo remoto (painel-robos): docker compose --profile runner up -d
+  rpa-runner:
+    profiles: ["runner"]
+    build:
+      context: .
+      dockerfile: rpa/Dockerfile
+    command: ["python", "-m", "rpa", "serve", "--port", "9000"]
+    environment: *rpa-env
+    ports:
+      - "9000:9000"
+    depends_on: *rpa-depends
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9000/health', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  pgdata:

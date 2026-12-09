@@ -1,0 +1,4 @@
+-r requirements-api.txt
+-r requirements-rpa.txt
+pytest>=8.3
+pyyaml>=6.0

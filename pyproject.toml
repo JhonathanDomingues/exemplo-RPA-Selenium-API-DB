@@ -1,0 +1,16 @@
+[project]
+name = "coletor-rpa-api"
+version = "1.0.0"
+description = "Robô RPA (Selenium) que coleta um catálogo de livros e o publica numa API FastAPI com histórico de preços."
+requires-python = ">=3.12"
+license = { text = "MIT" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    # SQLite não tem tipo decimal nativo; o aviso é esperado nos testes locais.
+    # Aviso de versões futuras do Starlette sobre o TestClient; não afeta os testes.
+    "ignore:Using `httpx` with `starlette.testclient`",
+    "ignore:Dialect sqlite\\+pysqlite does \\*not\\* support Decimal objects natively:sqlalchemy.exc.SAWarning",
+]
